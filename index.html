@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>MiniPOS — Mobile Web POS</title>
+<link rel="manifest" href="/manifest.json" />
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<style>
+  :root{ --accent:#0b84ff; --muted:#666; --bg:#f7f7f8; --card:#ffffff; --danger:#e33; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial; }
+  html,body{height:100%;margin:0;background:var(--bg);color:#111}
+  header{background:linear-gradient(90deg,var(--accent),#106fcf);color:white;padding:12px 14px;display:flex;align-items:center;gap:10px;}
+  header h1{font-size:18px;margin:0}
+  .wrap{padding:12px}
+  .row{display:flex;gap:8px;align-items:center}
+  .card{background:var(--card);border-radius:10px;padding:10px;box-shadow:0 1px 0 rgba(0,0,0,0.05);margin-bottom:10px}
+  input,button,select{font-size:16px;padding:8px;border-radius:8px;border:1px solid #ddd;background:white;outline:none}
+  input[type="search"]{flex:1}
+  .product-list{max-height:220px;overflow:auto}
+  .product-item{display:flex;justify-content:space-between;padding:8px;border-bottom:1px dashed #eee;align-items:center}
+  .product-item button{font-size:14px;padding:6px}
+  .cart{margin-top:8px}
+  .cart-item{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:8px;border-bottom:1px solid #f0f0f0}
+  .cart-controls{display:flex;gap:6px}
+  .muted{color:var(--muted);font-size:13px}
+  .total{font-weight:700;font-size:18px}
+  .toolbar{display:flex;gap:6px;flex-wrap:wrap}
+  .small{font-size:13px;padding:6px 8px}
+  .receipt{width:320px;max-width:100%;padding:12px;font-family:monospace}
+  @media (min-width:600px){ .wrap{max-width:900px;margin:0 auto} }
+  footer{padding:12px;text-align:center;color:var(--muted);font-size:13px}
+</style>
+</head>
+<body>
+<header>
+  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" style="opacity:.95"><path d="M3 6h18M7 6v12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2V6" stroke="white" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  <h1>MiniPOS — Tap to open</h1>
+</header>
+
+<div class="wrap">
+  <div class="card">
+    <div class="row">
+      <input id="searchInput" type="search" placeholder="Search product (name or code)..." />
+      <button id="newProductBtn" class="small">+ New</button>
+      <button id="importBtn" class="small">Import</button>
+      <button id="exportBtn" class="small">Export</button>
+    </div>
+    <div class="product-list" id="productList" aria-live="polite"></div>
+  </div>
+
+  <div class="card cart">
+    <div class="row" style="justify-content:space-between">
+      <div><strong>Cart</strong><div class="muted" id="cartCount">0 items</div></div>
+      <div class="toolbar">
+        <button id="clearCartBtn" class="small">Clear</button>
+        <button id="saveSaleBtn" class="small" style="background:var(--accent);color:white;border:none">Save & Print</button>
+      </div>
+    </div>
+    <div id="cartItems"></div>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">
+      <div class="muted">Date/Time: <span id="datetimeLabel"></span></div>
+      <div class="total">Total: ₱<span id="grandTotal">0.00</span></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <strong>Sales History</strong>
+      <div class="muted">Saved locally</div>
+    </div>
+    <div id="salesList" style="max-height:180px;overflow:auto;margin-top:8px"></div>
+  </div>
+
+  <footer>
+    Save to Home Screen: Safari → Share → "Add to Home Screen". Print using iPhone's Print dialog (AirPrint).<br>
+    Bluetooth-only thermal printers require a native app or a backend print bridge — see notes in the README.
+  </footer>
+</div>
+
+<template id="receiptTemplate">
+  <div class="receipt">
+    <div style="text-align:center"><strong>My Shop</strong><div class="muted">Address / Contact</div></div>
+    <hr>
+    <div id="rcpItems"></div>
+    <hr>
+    <div style="display:flex;justify-content:space-between"><div>Subtotal</div><div>₱<span id="rcpSubtotal">0.00</span></div></div>
+    <div style="display:flex;justify-content:space-between"><div>Tax</div><div>₱<span id="rcpTax">0.00</span></div></div>
+    <div style="display:flex;justify-content:space-between;font-weight:700"><div>Total</div><div>₱<span id="rcpTotal">0.00</span></div></div>
+    <div style="margin-top:8px;text-align:center" class="muted">Thank you for shopping!</div>
+    <div style="margin-top:6px;font-size:12px" class="muted">Date: <span id="rcpDate"></span></div>
+  </div>
+</template>
+
+<div id="productModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.4);align-items:center;justify-content:center">
+  <div style="background:white;padding:12px;border-radius:12px;width:94%;max-width:420px">
+    <h3 id="modalTitle">Add product</h3>
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <input id="prodName" placeholder="Product name" />
+      <input id="prodCode" placeholder="Code (optional)" />
+      <input id="prodPrice" type="number" placeholder="Unit price (₱)" step="0.01" />
+      <div style="display:flex;gap:8px;justify-content:flex-end">
+        <button id="cancelProd" class="small">Cancel</button>
+        <button id="saveProd" class="small" style="background:var(--accent);color:white;border:none">Save</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const qs = sel => document.querySelector(sel);
+let products = JSON.parse(localStorage.getItem('minipos_products')||'[]');
+let sales = JSON.parse(localStorage.getItem('minipos_sales')||'[]');
+let cart = [];
+
+const elements = {
+  productList: qs('#productList'),
+  searchInput: qs('#searchInput'),
+  newProductBtn: qs('#newProductBtn'),
+  importBtn: qs('#importBtn'),
+  exportBtn: qs('#exportBtn'),
+  productModal: qs('#productModal'),
+  modalTitle: qs('#modalTitle'),
+  prodName: qs('#prodName'),
+  prodCode: qs('#prodCode'),
+  prodPrice: qs('#prodPrice'),
+  cancelProd: qs('#cancelProd'),
+  saveProd: qs('#saveProd'),
+  cartItems: qs('#cartItems'),
+  cartCount: qs('#cartCount'),
+  grandTotal: qs('#grandTotal'),
+  clearCartBtn: qs('#clearCartBtn'),
+  saveSaleBtn: qs('#saveSaleBtn'),
+  salesList: qs('#salesList'),
+  datetimeLabel: qs('#datetimeLabel'),
+  exportBtnEl: qs('#exportBtn'),
+  importBtnEl: qs('#importBtn')
+};
+
+function formatMoney(n){ return Number(n).toFixed(2); }
+function nowLabel(){ return new Date().toLocaleString(); }
+qs('#datetimeLabel').textContent = nowLabel();
+
+function saveProducts(){ localStorage.setItem('minipos_products', JSON.stringify(products)); renderProducts(); }
+function saveSales(){ localStorage.setItem('minipos_sales', JSON.stringify(sales)); renderSales(); }
+
+function renderProducts(filter=''){
+  elements.productList.innerHTML = '';
+  const f = filter.trim().toLowerCase();
+  const list = products.filter(p => !f || (p.name+ ' ' + (p.code||'')).toLowerCase().includes(f));
+  if(list.length === 0){
+    elements.productList.innerHTML = '<div class="muted" style="padding:12px">No products found.</div>';
+    return;
+  }
+  list.forEach(p => {
+    const div = document.createElement('div');
+    div.className='product-item';
+    div.innerHTML = `<div>
+        <div><strong>${escapeHtml(p.name)}</strong></div>
+        <div class="muted">₱${formatMoney(p.price)} ${p.code? ' • '+escapeHtml(p.code): ''}</div>
+      </div>
+      <div>
+        <button data-id="${p.id}" class="small addBtn">Add</button>
+        <button data-id="${p.id}" class="small" style="margin-left:6px">Edit</button>
+      </div>`;
+    elements.productList.appendChild(div);
+  });
+}
+
+function renderCart(){
+  elements.cartItems.innerHTML = '';
+  let subtotal = 0;
+  cart.forEach((item, idx) => {
+    const line = document.createElement('div');
+    line.className='cart-item';
+    const lineTotal = item.price * item.qty;
+    subtotal += lineTotal;
+    line.innerHTML = `<div style="flex:1">
+        <div><strong>${escapeHtml(item.name)}</strong></div>
+        <div class="muted">₱${formatMoney(item.price)} × ${item.qty} = ₱${formatMoney(lineTotal)}</div>
+      </div>
+      <div style="width:110px;display:flex;flex-direction:column;align-items:flex-end">
+        <div class="cart-controls">
+          <button class="small dec" data-idx="${idx}">−</button>
+          <button class="small inc" data-idx="${idx}">+</button>
+          <button class="small" data-idx="${idx}">Del</button>
+        </div>
+        <input data-idx="${idx}" class="muted" style="width:100px;margin-top:6px" type="number" value="${formatMoney(item.price)}" />
+      </div>`;
+    elements.cartItems.appendChild(line);
+  });
+  elements.cartCount.textContent = cart.length + (cart.length===1? ' item':' items');
+  elements.grandTotal.textContent = formatMoney(subtotal);
+}
+
+function renderSales(){
+  elements.salesList.innerHTML = '';
+  if(sales.length === 0) { elements.salesList.innerHTML = '<div class="muted" style="padding:8px">No sales yet.</div>'; return; }
+  sales.slice().reverse().forEach(s=>{
+    const div = document.createElement('div');
+    div.className='product-item';
+    div.innerHTML = `<div>
+      <div><strong>Sale: ₱${formatMoney(s.total)}</strong></div>
+      <div class="muted">${s.date} • ${s.items.length} items</div>
+    </div>
+    <div><button data-id="${s.id}" class="small viewSale">View</button></div>`;
+    elements.salesList.appendChild(div);
+  });
+}
+
+function escapeHtml(s){ return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]); }
+function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,8); }
+
+elements.newProductBtn.addEventListener('click', () => openProductModal());
+elements.cancelProd.addEventListener('click', ()=> closeModal());
+elements.saveProd.addEventListener('click', ()=>{
+  const name = elements.prodName.value.trim();
+  const code = elements.prodCode.value.trim();
+  let price = parseFloat(elements.prodPrice.value);
+  if(!name || isNaN(price)){ alert('Please enter name and price'); return; }
+  if(elements.saveProd.dataset.editId){
+    const id = elements.saveProd.dataset.editId;
+    const idx = products.findIndex(p=>p.id===id);
+    if(idx>=0){ products[idx].name=name; products[idx].price=price; products[idx].code=code; }
+    delete elements.saveProd.dataset.editId;
+  } else {
+    products.push({id:uid(), name, code, price});
+  }
+  saveProducts(); closeModal();
+});
+
+function openProductModal(editId){
+  elements.productModal.style.display='flex';
+  elements.prodName.value=''; elements.prodPrice.value=''; elements.prodCode.value='';
+  elements.modalTitle.textContent = editId ? 'Edit product' : 'Add product';
+  if(editId){
+    const p = products.find(x=>x.id===editId);
+    if(p){ elements.prodName.value=p.name; elements.prodPrice.value=p.price; elements.prodCode.value=p.code||''; elements.saveProd.dataset.editId = p.id; }
+  } else {
+    delete elements.saveProd.dataset.editId;
+  }
+}
+function closeModal(){ elements.productModal.style.display='none'; }
+
+elements.productList.addEventListener('click', (ev)=>{
+  if(ev.target.matches('.addBtn')){
+    const id = ev.target.dataset.id;
+    const p = products.find(x=>x.id===id);
+    if(p){ addToCart(p); }
+  } else if(ev.target.matches('button') && ev.target.textContent.trim()==='Edit'){
+    const id = ev.target.dataset.id;
+    openProductModal(id);
+  }
+});
+
+elements.searchInput.addEventListener('input', e => renderProducts(e.target.value));
+
+function addToCart(product){ 
+  const existing = cart.find(c=>c.id===product.id);
+  if(existing) existing.qty += 1;
+  else cart.push({id:product.id, name:product.name, price:product.price, qty:1});
+  renderCart();
+}
+elements.cartItems.addEventListener('click', (ev)=>{
+  const idx = ev.target.dataset.idx;
+  if(ev.target.matches('.inc')){ cart[idx].qty++; renderCart(); }
+  else if(ev.target.matches('.dec')){ cart[idx].qty = Math.max(1, cart[idx].qty-1); renderCart(); }
+  else if(ev.target.matches('button') && ev.target.textContent.trim()==='Del'){ cart.splice(idx,1); renderCart(); }
+});
+elements.cartItems.addEventListener('change', (ev)=>{
+  if(ev.target.tagName === 'INPUT'){
+    const idx = ev.target.dataset.idx;
+    let v = parseFloat(ev.target.value);
+    if(isNaN(v) || v < 0) v = 0;
+    cart[idx].price = v;
+    renderCart();
+  }
+});
+
+elements.clearCartBtn.addEventListener('click', ()=>{
+  if(confirm('Clear cart?')){ cart = []; renderCart(); }
+});
+
+elements.saveSaleBtn.addEventListener('click', ()=>{
+  if(cart.length===0){ alert('Cart empty'); return; }
+  let total = cart.reduce((s,i)=>s + i.qty * i.price, 0);
+  const sale = { id: uid(), date: new Date().toLocaleString(), items: JSON.parse(JSON.stringify(cart)), total };
+  sales.push(sale); saveSales();
+  buildAndPrintReceipt(sale);
+  cart = []; renderCart(); renderSales();
+});
+
+function buildAndPrintReceipt(sale){
+  const tpl = document.getElementById('receiptTemplate');
+  const clone = tpl.content.cloneNode(true);
+  clone.getElementById('rcpDate').textContent = sale.date;
+  const rcpItems = clone.getElementById('rcpItems');
+  let subtotal = 0;
+  sale.items.forEach(it=>{
+    const line = document.createElement('div');
+    line.style.display='flex'; line.style.justifyContent='space-between';
+    const left = `${escapeHtml(it.name)} x${it.qty}`;
+    const right = `₱${formatMoney(it.qty * it.price)}`;
+    line.innerHTML = `<div>${left}</div><div>${right}</div>`;
+    rcpItems.appendChild(line);
+    subtotal += it.qty * it.price;
+  });
+  const tax = 0;
+  clone.getElementById('rcpSubtotal').textContent = formatMoney(subtotal);
+  clone.getElementById('rcpTax').textContent = formatMoney(tax);
+  clone.getElementById('rcpTotal').textContent = formatMoney(subtotal + tax);
+
+  let printArea = document.getElementById('printArea');
+  if(!printArea){
+    printArea = document.createElement('div');
+    printArea.id='printArea';
+    document.body.appendChild(printArea);
+  }
+  printArea.innerHTML = '';
+  printArea.appendChild(clone);
+
+  const printWindowCss = document.getElementById('printOverrides') || document.createElement('style');
+  printWindowCss.id='printOverrides';
+  printWindowCss.innerHTML = `@media print { body * { visibility: hidden } #printArea, #printArea * { visibility: visible } #printArea { position: absolute; left:0; top:0; } }`;
+  document.head.appendChild(printWindowCss);
+
+  setTimeout(()=> window.print(), 300);
+}
+
+elements.exportBtnEl.addEventListener('click', ()=> {
+  const blob = new Blob([JSON.stringify(products, null, 2)], {type:'application/json'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href=url; a.download='products.json'; a.click();
+  URL.revokeObjectURL(url);
+});
+
+elements.importBtnEl.addEventListener('click', ()=> {
+  const inp = document.createElement('input'); inp.type='file'; inp.accept='.json,application/json';
+  inp.onchange = e => {
+    const file = e.target.files[0]; if(!file) return;
+    const reader = new FileReader();
+    reader.onload = ev => {
+      try {
+        const data = JSON.parse(ev.target.result);
+        if(Array.isArray(data)){ products = data; saveProducts(); alert('Imported'); } else alert('Invalid file');
+      } catch(err){ alert('Import failed'); }
+    }; reader.readAsText(file);
+  }; inp.click();
+});
+
+elements.salesList.addEventListener('click', (ev)=>{
+  if(ev.target.matches('.viewSale')){
+    const id = ev.target.dataset.id;
+    const s = sales.find(x=>x.id===id);
+    if(!s) return;
+    const w = window.open('', '_blank');
+    w.document.write(`<pre style="font-family:monospace">${JSON.stringify(s, null, 2)}</pre>`);
+  }
+});
+
+if(!products.length){
+  products = [
+    {id:uid(), name:'Biscuit', code:'BIS001', price:150.00},
+    {id:uid(), name:'Bread', code:'BRD001', price:60.00},
+    {id:uid(), name:'Milk 1L', code:'MLK001', price:95.00},
+  ];
+  saveProducts();
+}
+renderProducts();
+renderCart();
+renderSales();
+
+if('serviceWorker' in navigator){
+  navigator.serviceWorker.register('/sw.js').catch(()=>{ /* ignore */ });
+}
+
+window.addEventListener('click', (e)=>{ if(e.target === elements.productModal) closeModal(); });
+</script>
+</body>
+</html>
